@@ -1,0 +1,815 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Step 5 KV Cache 物理布局可视化 (Ascend LBNHC vs 上游 BLNHC)</title>
+  <style>
+    :root {
+      --background: #f8fafc;
+      --card: #ffffff;
+      --card-border: #e2e8f0;
+      --border: #cbd5e1;
+      --foreground: #0f172a;
+      --muted-foreground: #64748b;
+      --primary: #2563eb;
+      --primary-foreground: #ffffff;
+      --chart-1: #2563eb;
+      --chart-2: #10b981;
+      --chart-3: #f59e0b;
+      --chart-4: #06b6d4;
+      --chart-5: #ec4899;
+      --chart-6: #8b5cf6;
+      --success: #16a34a;
+      --warning: #d97706;
+      --error: #dc2626;
+    }
+    html.dark {
+      --background: #0b1120;
+      --card: #111827;
+      --card-border: #1f2937;
+      --border: #334155;
+      --foreground: #f1f5f9;
+      --muted-foreground: #94a3b8;
+      --primary: #3b82f6;
+      --primary-foreground: #ffffff;
+      --chart-1: #60a5fa;
+      --chart-2: #34d399;
+      --chart-3: #fbbf24;
+      --chart-4: #22d3ee;
+      --chart-5: #f472b6;
+      --chart-6: #a78bfa;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --error: #f87171;
+    }
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      padding: 24px;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: var(--background);
+      color: var(--foreground);
+      font-size: 14px;
+      -webkit-font-smoothing: antialiased;
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+    .shell {
+      max-width: 1024px;
+      margin: 0 auto;
+      border-radius: 12px;
+      border: 1px solid var(--card-border);
+      background: var(--card);
+      padding: 20px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+      user-select: none;
+    }
+    .stack > * + * {
+      margin-top: 16px;
+    }
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      line-height: 1.4;
+    }
+    .subtitle {
+      margin: 2px 0 0;
+      font-size: 12px;
+      color: var(--muted-foreground);
+    }
+    .theme-btn {
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--muted-foreground);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .theme-btn:hover {
+      color: var(--foreground);
+    }
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--card-border);
+    }
+    .tabs {
+      display: inline-flex;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--background);
+      padding: 2px;
+      font-size: 12px;
+    }
+    .tab-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted-foreground);
+      padding: 6px 12px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 120ms ease, color 120ms ease;
+    }
+    .tab-btn:hover {
+      color: var(--foreground);
+    }
+    .tab-btn.active {
+      background: var(--primary);
+      color: var(--primary-foreground);
+    }
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 9999px;
+      font-size: 12px;
+      font-weight: 500;
+      border: 1px solid var(--success);
+      color: var(--success);
+      background: color-mix(in srgb, var(--success) 12%, transparent);
+    }
+    .legend-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted-foreground);
+    }
+    .legend-items {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 2px;
+      display: inline-block;
+    }
+    .diagram {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .track-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .ruler-row {
+      display: flex;
+      align-items: flex-end;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted-foreground);
+    }
+    .row-label {
+      width: 144px;
+      flex-shrink: 0;
+      text-align: right;
+      padding-right: 4px;
+      line-height: 1.25;
+      font-size: 12px;
+    }
+    .row-label-title {
+      font-weight: 500;
+    }
+    .row-label-title.strong {
+      font-weight: 600;
+    }
+    .row-label-sub {
+      font-size: 12px;
+      color: var(--muted-foreground);
+    }
+    .ruler-canvas {
+      position: relative;
+      flex: 1;
+      height: 16px;
+    }
+    .ruler-tick {
+      position: absolute;
+      bottom: 0;
+      white-space: nowrap;
+    }
+    .bar-phys {
+      position: relative;
+      flex: 1;
+      height: 44px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--background);
+      overflow: hidden;
+    }
+    .bar-group {
+      position: relative;
+      flex: 1;
+      height: 32px;
+      border-radius: 4px;
+      border: 1px solid var(--card-border);
+      background: var(--background);
+      overflow: hidden;
+    }
+    .divider-caption {
+      flex: 1;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted-foreground);
+    }
+    .sep-line {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      border-left: 2px dashed var(--warning);
+      pointer-events: none;
+    }
+    .seg-cell {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      border-right: 1px solid var(--background);
+      cursor: pointer;
+      font-size: 12px;
+      transition: filter 120ms ease, opacity 120ms ease;
+    }
+    .seg-cell:hover {
+      filter: brightness(1.1);
+      z-index: 10;
+    }
+    .idle-stripe {
+      color: var(--muted-foreground);
+      background-image: repeating-linear-gradient(
+        -45deg,
+        transparent,
+        transparent 5px,
+        color-mix(in srgb, var(--border) 45%, transparent) 5px,
+        color-mix(in srgb, var(--border) 45%, transparent) 10px
+      );
+    }
+    .inspector-grid {
+      display: grid;
+      grid-template-columns: 7fr 5fr;
+      gap: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--card-border);
+      font-size: 12px;
+    }
+    @media (max-width: 720px) {
+      body { padding: 12px; }
+      .row-label { width: 108px; }
+      .inspector-grid { grid-template-columns: 1fr; }
+    }
+    .inspector-card {
+      background: var(--background);
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .inspector-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .inspector-title {
+      font-weight: 600;
+    }
+    .inspector-muted {
+      color: var(--muted-foreground);
+      line-height: 1.45;
+    }
+    .kv-strip {
+      display: flex;
+      height: 24px;
+      border-radius: 4px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .kv-half {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .kv-half + .kv-half {
+      border-left: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+  <div class="shell stack">
+    <div class="header">
+      <div>
+        <h1 class="title">Step 5 KV Cache 物理显存布局可视化（3:1 完整 5 组拓扑）</h1>
+        <p class="subtitle">
+          按 Step 5 真实 3:1 比例等比缩放：num_blocks = 5 · G0: DSA+Summary (2×96K + 2×4K) · G1~G3: 3 个 SWA 组 (各 2×96K) · G4: Ring (96K) · Backing = 1000 KiB
+        </p>
+      </div>
+      <button id="theme-toggle" class="theme-btn">切换亮/暗色</button>
+    </div>
+
+    <div class="topbar">
+      <div class="tabs">
+        <button id="tab-ascend" class="tab-btn">Ascend 实际 (LBNHC + Alias)</button>
+        <button id="tab-blnhc" class="tab-btn">上游对比 (BLNHC)</button>
+      </div>
+      <div id="status-badge" class="status-badge"></div>
+    </div>
+
+    <div class="legend-bar">
+      <span>示例分配：b0 → DSA+Sum · b1 → SWA-0 · b2 → SWA-1 · b3 → SWA-2 · b4 → Ring</span>
+      <div class="legend-items">
+        <span class="legend-item"><span class="swatch" style="background: var(--chart-1)"></span>DSA</span>
+        <span class="legend-item"><span class="swatch" style="background: var(--chart-6)"></span>Sum(4K)</span>
+        <span class="legend-item"><span class="swatch" style="background: var(--chart-2)"></span>SWA-0</span>
+        <span class="legend-item"><span class="swatch" style="background: var(--chart-4)"></span>SWA-1</span>
+        <span class="legend-item"><span class="swatch" style="background: var(--chart-5)"></span>SWA-2</span>
+        <span class="legend-item"><span class="swatch" style="background: var(--chart-3)"></span>Ring</span>
+      </div>
+    </div>
+
+    <div id="diagram" class="diagram"></div>
+
+    <div class="inspector-grid">
+      <div id="inspector-left" class="inspector-card"></div>
+      <div id="inspector-right" class="inspector-card"></div>
+    </div>
+  </div>
+
+  <script>
+    if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+      document.documentElement.classList.add('dark');
+    }
+    document.getElementById('theme-toggle').onclick = () => {
+      document.documentElement.classList.toggle('dark');
+    };
+
+    const NUM_BLOCKS = 5;
+    const ENVELOPE_KB = 200; // 2*96 + 2*4
+    const BACKING_KB = ENVELOPE_KB * NUM_BLOCKS; // 1000 KiB
+
+    const OWNERS = [
+      { id: 'dsa',  label: 'DSA+Sum', short: 'DSA',  color: 'var(--chart-1)' },
+      { id: 'swa0', label: 'SWA-0',   short: 'SWA0', color: 'var(--chart-2)' },
+      { id: 'swa1', label: 'SWA-1',   short: 'SWA1', color: 'var(--chart-4)' },
+      { id: 'swa2', label: 'SWA-2',   short: 'SWA2', color: 'var(--chart-5)' },
+      { id: 'ring', label: 'Ring',    short: 'Ring', color: 'var(--chart-3)' },
+    ];
+
+    const state = {
+      mode: 'ascend',
+      owners: ['dsa', 'swa0', 'swa1', 'swa2', 'ring'],
+      hoverInfo: null,
+    };
+
+    const ownerMeta = (id) => OWNERS.find(o => o.id === id);
+
+    function kbToPctLBNHC(kb) {
+      if (kb <= 960) return (kb / 960) * 76;
+      return 76 + ((kb - 960) / 40) * 24;
+    }
+
+    function kbToPctBLNHC(kb) {
+      const b = Math.min(NUM_BLOCKS - 1, Math.floor(kb / 200));
+      const rem = kb - b * 200;
+      const base = b * 20;
+      if (rem <= 192) return base + (rem / 192) * 16;
+      return base + 16 + ((rem - 192) / 8) * 4;
+    }
+
+    function kbToPct(kb) {
+      return state.mode === 'blnhc' ? kbToPctBLNHC(kb) : kbToPctLBNHC(kb);
+    }
+
+    function getGroupTracks() {
+      if (state.mode === 'blnhc') {
+        return [
+          {
+            groupId: 'dsa',
+            title: 'G0 · DSA+Sum',
+            sub: '200K/blk',
+            layers: [
+              { name: 'DSA L0',  short: 'D0', intraOff: 0,   page: 96, color: 'var(--chart-1)', kind: 'kv' },
+              { name: 'DSA L4',  short: 'D4', intraOff: 96,  page: 96, color: 'var(--chart-1)', kind: 'kv' },
+              { name: 'SUM 0',   short: 'S0', intraOff: 192, page: 4,  color: 'var(--chart-6)', kind: 'sum' },
+              { name: 'SUM 4',   short: 'S4', intraOff: 196, page: 4,  color: 'var(--chart-6)', kind: 'sum' },
+            ],
+          },
+          {
+            groupId: 'swa0',
+            title: 'G1 · SWA-0',
+            sub: '192K/blk',
+            layers: [
+              { name: 'SWA L1',  short: 'W1', intraOff: 0,   page: 96, color: 'var(--chart-2)', kind: 'kv' },
+              { name: 'SWA L5',  short: 'W5', intraOff: 96,  page: 96, color: 'var(--chart-2)', kind: 'kv' },
+            ],
+          },
+          {
+            groupId: 'swa1',
+            title: 'G2 · SWA-1',
+            sub: '192K/blk',
+            layers: [
+              { name: 'SWA L2',  short: 'W2', intraOff: 0,   page: 96, color: 'var(--chart-4)', kind: 'kv' },
+              { name: 'SWA L6',  short: 'W6', intraOff: 96,  page: 96, color: 'var(--chart-4)', kind: 'kv' },
+            ],
+          },
+          {
+            groupId: 'swa2',
+            title: 'G3 · SWA-2',
+            sub: '192K/blk',
+            layers: [
+              { name: 'SWA L3',  short: 'W3', intraOff: 0,   page: 96, color: 'var(--chart-5)', kind: 'kv' },
+              { name: 'SWA L7',  short: 'W7', intraOff: 96,  page: 96, color: 'var(--chart-5)', kind: 'kv' },
+            ],
+          },
+          {
+            groupId: 'ring',
+            title: 'G4 · Tail Ring',
+            sub: '96K/blk',
+            layers: [
+              { name: 'RING',    short: 'RG', intraOff: 0,   page: 96, color: 'var(--chart-3)', kind: 'ring' },
+            ],
+          },
+        ];
+      }
+      return [
+        {
+          groupId: 'dsa',
+          title: 'G0 · DSA+Sum',
+          sub: 'off=0 · D0/D4/S0/S4',
+          layers: [
+            { name: 'DSA L0', short: 'D0', offset: 0,   page: 96, color: 'var(--chart-1)', kind: 'kv' },
+            { name: 'DSA L4', short: 'D4', offset: 480, page: 96, color: 'var(--chart-1)', kind: 'kv' },
+            { name: 'SUM 0',  short: 'S0', offset: 960, page: 4,  color: 'var(--chart-6)', kind: 'sum' },
+            { name: 'SUM 4',  short: 'S4', offset: 980, page: 4,  color: 'var(--chart-6)', kind: 'sum' },
+          ],
+        },
+        {
+          groupId: 'swa0',
+          title: 'G1 · SWA-0',
+          sub: 'off=0 · 2×96K 层',
+          layers: [
+            { name: 'SWA L1', short: 'W1', offset: 0,   page: 96, color: 'var(--chart-2)', kind: 'kv' },
+            { name: 'SWA L5', short: 'W5', offset: 480, page: 96, color: 'var(--chart-2)', kind: 'kv' },
+          ],
+        },
+        {
+          groupId: 'swa1',
+          title: 'G2 · SWA-1',
+          sub: 'off=0 · 2×96K 层',
+          layers: [
+            { name: 'SWA L2', short: 'W2', offset: 0,   page: 96, color: 'var(--chart-4)', kind: 'kv' },
+            { name: 'SWA L6', short: 'W6', offset: 480, page: 96, color: 'var(--chart-4)', kind: 'kv' },
+          ],
+        },
+        {
+          groupId: 'swa2',
+          title: 'G3 · SWA-2',
+          sub: 'off=0 · 2×96K 层',
+          layers: [
+            { name: 'SWA L3', short: 'W3', offset: 0,   page: 96, color: 'var(--chart-5)', kind: 'kv' },
+            { name: 'SWA L7', short: 'W7', offset: 480, page: 96, color: 'var(--chart-5)', kind: 'kv' },
+          ],
+        },
+        {
+          groupId: 'ring',
+          title: 'G4 · Tail Ring',
+          sub: 'off=0 · 96K 对齐',
+          layers: [
+            { name: 'RING',   short: 'RG', offset: 0,   page: 96, color: 'var(--chart-3)', kind: 'ring' },
+          ],
+        },
+      ];
+    }
+
+    function buildActiveSpans(tracks) {
+      const spans = [];
+      for (const t of tracks) {
+        for (let b = 0; b < NUM_BLOCKS; b++) {
+          if (state.owners[b] !== t.groupId) continue;
+          for (const l of t.layers) {
+            const start = state.mode === 'blnhc'
+              ? b * ENVELOPE_KB + l.intraOff
+              : l.offset + b * l.page;
+            const end = start + l.page;
+            spans.push({
+              groupId: t.groupId,
+              layer: l.name,
+              short: l.short,
+              block: b,
+              start,
+              end,
+              page: l.page,
+              layerStride: state.mode === 'blnhc' ? l.page : l.page * NUM_BLOCKS,
+              blockStride: state.mode === 'blnhc' ? ENVELOPE_KB : l.page,
+              color: l.color,
+              kind: l.kind,
+            });
+          }
+        }
+      }
+      return spans;
+    }
+
+    function computePhysicalIntervals(spans) {
+      const pts = new Set([0, BACKING_KB]);
+      for (const s of spans) {
+        pts.add(s.start);
+        pts.add(s.end);
+      }
+      const sorted = Array.from(pts).sort((a, b) => a - b);
+      const intervals = [];
+      for (let i = 0; i < sorted.length - 1; i++) {
+        const start = sorted[i];
+        const end = sorted[i + 1];
+        const owners = spans.filter(s => s.start < end && s.end > start);
+        intervals.push({ start, end, owners });
+      }
+      return intervals;
+    }
+
+    function renderTabs() {
+      for (const [elId, m] of [['tab-ascend', 'ascend'], ['tab-blnhc', 'blnhc']]) {
+        const btn = document.getElementById(elId);
+        btn.classList.toggle('active', state.mode === m);
+      }
+    }
+
+    function renderDiagram() {
+      const tracks = getGroupTracks();
+      const spans = buildActiveSpans(tracks);
+      const intervals = computePhysicalIntervals(spans);
+
+      document.getElementById('status-badge').textContent =
+        `✓ 5 组共享 · 零冲突 · Backing = ${BACKING_KB} KiB (1 MR)`;
+
+      const root = document.getElementById('diagram');
+      root.innerHTML = '';
+
+      const rulerRow = document.createElement('div');
+      rulerRow.className = 'ruler-row mono';
+      const rulerTicks = state.mode === 'blnhc'
+        ? [
+            { kb: 0, label: '0K (b0)' },
+            { kb: 200, label: '200K (b1)' },
+            { kb: 400, label: '400K (b2)' },
+            { kb: 600, label: '600K (b3)' },
+            { kb: 800, label: '800K (b4)' },
+            { kb: 1000, label: '1000K' },
+          ]
+        : [
+            { kb: 0, label: '0K' },
+            { kb: 480, label: '480K' },
+            { kb: 960, label: '960K' },
+            { kb: 1000, label: '1000K' },
+          ];
+      let ticksHtml = '';
+      for (const tk of rulerTicks) {
+        const left = kbToPct(tk.kb);
+        const align = tk.kb === 1000 ? 'translateX(-100%)' : (tk.kb === 0 ? 'translateX(0)' : 'translateX(-50%)');
+        ticksHtml += `<span class="ruler-tick" style="left:${left}%;transform:${align}">${tk.label}</span>`;
+      }
+      rulerRow.innerHTML = `
+        <div class="row-label">${state.mode === 'blnhc' ? 'BLNHC 字节轴' : 'LBNHC 字节轴'}</div>
+        <div class="ruler-canvas">${ticksHtml}</div>
+      `;
+      root.appendChild(rulerRow);
+
+      const physRow = document.createElement('div');
+      physRow.className = 'track-row';
+      let physSegs = '';
+      for (const iv of intervals) {
+        const left = kbToPct(iv.start);
+        const width = kbToPct(iv.end) - left;
+        const isEmpty = iv.owners.length === 0;
+        let cls = 'seg-cell mono';
+        let style = `left:${left}%;width:${width}%;`;
+        let text = '';
+        if (isEmpty) {
+          cls += ' idle-stripe';
+          text = width > 6.5 ? '空闲' : '';
+        } else {
+          const s = iv.owners[0];
+          style += `background:color-mix(in srgb, ${s.color} 28%, var(--card));border-bottom:2px solid ${s.color};`;
+          if (width > 6.5) text = `${s.short}·b${s.block}`;
+          else if (width > 2.0) text = `b${s.block}`;
+        }
+        const payload = encodeURIComponent(JSON.stringify({ type: 'phys', iv }));
+        physSegs += `<div class="${cls}" style="${style}" data-info="${payload}">${text}</div>`;
+      }
+      const sepLine = state.mode === 'blnhc'
+        ? ''
+        : `<div class="sep-line" style="left:76%" title="960K 之后为 4 KiB Summary 放大显示区"></div>`;
+      physRow.innerHTML = `
+        <div class="row-label">
+          <div class="row-label-title strong">物理显存 Backing</div>
+          <div class="row-label-sub mono">1D int8 · 1000K</div>
+        </div>
+        <div class="bar-phys">${physSegs}${sepLine}</div>
+      `;
+      root.appendChild(physRow);
+
+      const divRow = document.createElement('div');
+      divRow.className = 'track-row';
+      divRow.innerHTML = `
+        <div class="row-label"></div>
+        <div class="divider-caption">
+          <span>↓ 5 个逻辑 Group 视图（全部 Alias 到上方同一块 1000 KiB 显存，实色=当前活跃 Block）</span>
+          ${state.mode === 'blnhc' ? '' : '<span style="color:var(--warning)">虚线右侧：4 KiB Summary 放大区</span>'}
+        </div>
+      `;
+      root.appendChild(divRow);
+
+      for (const t of tracks) {
+        const row = document.createElement('div');
+        row.className = 'track-row';
+        let cellsHtml = '';
+        for (const l of t.layers) {
+          for (let b = 0; b < NUM_BLOCKS; b++) {
+            const start = state.mode === 'blnhc'
+              ? b * ENVELOPE_KB + l.intraOff
+              : l.offset + b * l.page;
+            const end = start + l.page;
+            const left = kbToPct(start);
+            const width = kbToPct(end) - left;
+            const active = state.owners[b] === t.groupId;
+            const bg = active
+              ? `color-mix(in srgb, ${l.color} 32%, var(--card))`
+              : 'transparent';
+            const borderColor = active ? l.color : 'var(--border)';
+            const opacity = active ? '1' : '0.42';
+            let label = '';
+            if (width > 6.5) label = `${l.short} b${b}`;
+            else if (width > 2.0) label = `${b}`;
+
+            const info = {
+              type: 'logical',
+              group: t.title,
+              groupId: t.groupId,
+              layer: l.name,
+              block: b,
+              start,
+              end,
+              page: l.page,
+              active,
+              layerStride: state.mode === 'blnhc' ? l.page : l.page * NUM_BLOCKS,
+              blockStride: state.mode === 'blnhc' ? ENVELOPE_KB : l.page,
+              kind: l.kind,
+              color: l.color,
+            };
+            const payload = encodeURIComponent(JSON.stringify(info));
+            cellsHtml += `
+              <div class="seg-cell mono"
+                   style="left:${left}%;width:${width}%;background:${bg};border-right-color:${borderColor};opacity:${opacity};${active ? `box-shadow:inset 0 -2px 0 ${l.color};` : ''}"
+                   data-info="${payload}">
+                ${label}
+              </div>`;
+          }
+        }
+        row.innerHTML = `
+          <div class="row-label">
+            <div class="row-label-title">${t.title}</div>
+            <div class="row-label-sub mono">${t.sub}</div>
+          </div>
+          <div class="bar-group">${cellsHtml}${sepLine}</div>
+        `;
+        root.appendChild(row);
+      }
+
+      root.querySelectorAll('[data-info]').forEach(el => {
+        const info = JSON.parse(decodeURIComponent(el.dataset.info));
+        el.addEventListener('mouseenter', () => {
+          state.hoverInfo = info;
+          renderInspector();
+        });
+      });
+
+      renderInspector();
+    }
+
+    function renderInspector() {
+      const left = document.getElementById('inspector-left');
+      const right = document.getElementById('inspector-right');
+      const info = state.hoverInfo;
+
+      if (!info) {
+        left.innerHTML = `
+          <div class="inspector-title">悬停任意色块查看精确字节映射</div>
+          <div class="inspector-muted">
+            ${state.mode === 'blnhc'
+              ? 'BLNHC：每个 200K 槽放 1 个 block 的全层，3 个 SWA 组各占 192K（尾空 8K），Ring 占 96K。'
+              : 'LBNHC + Alias：3 个 SWA 组与 Ring 均从 offset=0 按 96K 网格复用前 960K，尾部 40K 独占给 4K Summary。'}
+          </div>
+        `;
+      } else if (info.type === 'phys') {
+        const iv = info.iv;
+        if (iv.owners.length === 0) {
+          left.innerHTML = `
+            <div class="inspector-title">物理区间 [${iv.start}K, ${iv.end}K) · 当前空闲 (${iv.end - iv.start} KiB)</div>
+            <div class="inspector-muted">该 block_id 当前归属的 group 无需使用此偏移区间。</div>
+          `;
+        } else {
+          const o = iv.owners[0];
+          left.innerHTML = `
+            <div class="inspector-head">
+              <span class="inspector-title">${o.layer} · block b${o.block}</span>
+              <span class="mono inspector-muted">[${o.start}K, ${o.end}K) · ${o.page} KiB</span>
+            </div>
+            <div class="mono inspector-muted">
+              layer_stride=${o.layerStride}K · block_stride=${o.blockStride}K · 归属 ${ownerMeta(o.groupId).label}
+            </div>
+          `;
+        }
+      } else {
+        left.innerHTML = `
+          <div class="inspector-head">
+            <span class="inspector-title">${info.layer} · b${info.block} ${info.active ? '(活跃)' : '(未分配给本组)'}</span>
+            <span class="mono inspector-muted">[${info.start}K, ${info.end}K)</span>
+          </div>
+          <div class="mono inspector-muted">
+            page=${info.page}K · layer_stride=${info.layerStride}K · block_stride=${info.blockStride}K
+          </div>
+        `;
+      }
+
+      const showSum = info && info.kind === 'sum';
+      const showRing = info && info.kind === 'ring';
+      if (showSum) {
+        right.innerHTML = `
+          <div class="inspector-title">单页内部 · Sparse Summary (4 KiB)</div>
+          <div class="kv-strip mono">
+            <div class="kv-half" style="background:color-mix(in srgb, var(--chart-6) 28%, var(--card))">16 regions × FP8 mean (每 8 tok)</div>
+          </div>
+          <div class="inspector-muted">单 Tensor 视图 · 与父层 DSA 共享 block_id</div>
+        `;
+      } else if (showRing) {
+        right.innerHTML = `
+          <div class="inspector-title">单页内部 · CSA Tail Ring (96 KiB)</div>
+          <div class="kv-strip mono">
+            <div class="kv-half" style="background:color-mix(in srgb, var(--chart-3) 28%, var(--card))">CircularBuffer (96 rows · 对齐主页)</div>
+          </div>
+          <div class="inspector-muted">每请求 1 bucket · 不参与 Prefix Cache</div>
+        `;
+      } else {
+        right.innerHTML = `
+          <div class="inspector-title">主层单页内部 (96 KiB · 页内打包 K|V)</div>
+          <div class="kv-strip mono">
+            <div class="kv-half" style="background:color-mix(in srgb, var(--chart-1) 26%, var(--card))">K_block (48 KiB)</div>
+            <div class="kv-half" style="background:color-mix(in srgb, var(--chart-2) 26%, var(--card))">V_block (48 KiB)</div>
+          </div>
+          <div class="inspector-muted">stride(0)=hidden · stride(1)=96 KiB (严禁整层拆 K/V)</div>
+        `;
+      }
+    }
+
+    function render() {
+      renderTabs();
+      renderDiagram();
+    }
+
+    document.getElementById('tab-ascend').onclick = () => { state.mode = 'ascend'; state.hoverInfo = null; render(); };
+    document.getElementById('tab-blnhc').onclick = () => { state.mode = 'blnhc'; state.hoverInfo = null; render(); };
+
+    render();
+  </script>
+</body>
+</html>
