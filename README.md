@@ -11,11 +11,15 @@
 - **悬停精确检查**：鼠标悬停任意物理/逻辑色块即可查看精确字节区间 `[start, end)`、`layer_stride`、`block_stride` 以及单页内部 `[K_block | V_block]` / Summary / Tail Ring 结构。
 - **自动适配亮/暗色主题**：跟随系统外观，并支持右上角一键切换。
 
-## 使用方法
+## 在线预览
+
+- https://realliujiaxu.github.io/kv-cache-layout-visualizer/
+
+每次推送到 `main` 分支后，会由 `.github/workflows/deploy-pages.yml` 自动构建并发布到 GitHub Pages。
+
+## 本地使用
 
 ```bash
 # 直接在浏览器中打开
 open index.html
 ```
-
-或者开启仓库的 **Settings → Pages → Deploy from a branch (`main` / `/root`)** 即可在线预览。
