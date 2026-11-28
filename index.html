@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Step 5 KV Cache 物理布局可视化 (Ascend LBNHC vs 上游 BLNHC)</title>
+  <title>Step 5 KV Cache 物理布局可视化 (Ascend LBNHC vs BLNHC (vllm))</title>
   <style>
     :root {
       --background: #f8fafc;
@@ -333,6 +333,26 @@
     .kv-half + .kv-half {
       border-left: 1px solid var(--border);
     }
+    .kv-cell {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    .kv-cell + .kv-cell {
+      border-left: 1px solid var(--border);
+    }
+    .kv-cell.kv-tok-gap {
+      border-left: 2px solid var(--foreground);
+    }
+    .kv-cell.kv-ellipsis {
+      flex: 0.7;
+      color: var(--muted-foreground);
+      background: var(--card);
+    }
   </style>
 </head>
 <body>
@@ -341,7 +361,7 @@
       <div>
         <h1 class="title">Step 5 KV Cache 物理显存布局可视化（3:1 完整 5 组拓扑）</h1>
         <p class="subtitle">
-          按 Step 5 真实 3:1 比例等比缩放：num_blocks = 5 · G0: DSA+Summary (2×96K + 2×4K) · G1~G3: 3 个 SWA 组 (各 2×96K) · G4: Ring (96K) · Backing = 1000 KiB
+          按 Step 5 真实 3:1 比例等比缩放：num_blocks = 5 · G0: DSA+Summary (2×96K + 2×4K) · G1~G3: 3 个 SWA 组 (各 2×96K) · G4: Ring (2×96K) · Backing = 1000 KiB
         </p>
       </div>
       <button id="theme-toggle" class="theme-btn">切换亮/暗色</button>
@@ -350,7 +370,7 @@
     <div class="topbar">
       <div class="tabs">
         <button id="tab-ascend" class="tab-btn">Ascend 实际 (LBNHC + Alias)</button>
-        <button id="tab-blnhc" class="tab-btn">上游对比 (BLNHC)</button>
+        <button id="tab-blnhc" class="tab-btn">BLNHC (vllm)</button>
       </div>
       <div id="status-badge" class="status-badge"></div>
     </div>
@@ -464,9 +484,10 @@
           {
             groupId: 'ring',
             title: 'G4 · Tail Ring',
-            sub: '96K/blk',
+            sub: '192K/blk',
             layers: [
-              { name: 'RING',    short: 'RG', intraOff: 0,   page: 96, color: 'var(--chart-3)', kind: 'ring' },
+              { name: 'RING L0', short: 'R0', intraOff: 0,   page: 96, color: 'var(--chart-3)', kind: 'ring' },
+              { name: 'RING L4', short: 'R4', intraOff: 96,  page: 96, color: 'var(--chart-3)', kind: 'ring' },
             ],
           },
         ];
@@ -513,9 +534,10 @@
         {
           groupId: 'ring',
           title: 'G4 · Tail Ring',
-          sub: 'off=0 · 96K 对齐',
+          sub: 'off=0 · 2×96K 层',
           layers: [
-            { name: 'RING',   short: 'RG', offset: 0,   page: 96, color: 'var(--chart-3)', kind: 'ring' },
+            { name: 'RING L0', short: 'R0', offset: 0,   page: 96, color: 'var(--chart-3)', kind: 'ring' },
+            { name: 'RING L4', short: 'R4', offset: 480, page: 96, color: 'var(--chart-3)', kind: 'ring' },
           ],
         },
       ];
@@ -736,8 +758,8 @@
           <div class="inspector-title">悬停任意色块查看精确字节映射</div>
           <div class="inspector-muted">
             ${state.mode === 'blnhc'
-              ? 'BLNHC：每个 200K 槽放 1 个 block 的全层，3 个 SWA 组各占 192K（尾空 8K），Ring 占 96K。'
-              : 'LBNHC + Alias：3 个 SWA 组与 Ring 均从 offset=0 按 96K 网格复用前 960K，尾部 40K 独占给 4K Summary。'}
+              ? 'BLNHC (vllm)：每个 200K 槽放 1 个 block 的全层，3 个 SWA 组与 Ring 组各占 192K（尾空 8K）。'
+              : 'LBNHC + Alias：3 个 SWA 组与 Ring 组均从 offset=0 按 96K 网格复用前 960K，尾部 40K 独占给 4K Summary。'}
           </div>
         `;
       } else if (info.type === 'phys') {
@@ -788,6 +810,20 @@
             <div class="kv-half" style="background:color-mix(in srgb, var(--chart-3) 28%, var(--card))">CircularBuffer (96 rows · 对齐主页)</div>
           </div>
           <div class="inspector-muted">每请求 1 bucket · 不参与 Prefix Cache</div>
+        `;
+      } else if (state.mode === 'blnhc') {
+        right.innerHTML = `
+          <div class="inspector-title">主层单页内部 (96 KiB · BLNHC 逐 token 交错 K|V)</div>
+          <div class="kv-strip mono">
+            <div class="kv-cell" style="background:color-mix(in srgb, var(--chart-1) 26%, var(--card))">t0·K</div>
+            <div class="kv-cell" style="background:color-mix(in srgb, var(--chart-2) 26%, var(--card))">t0·V</div>
+            <div class="kv-cell kv-tok-gap" style="background:color-mix(in srgb, var(--chart-1) 26%, var(--card))">t1·K</div>
+            <div class="kv-cell" style="background:color-mix(in srgb, var(--chart-2) 26%, var(--card))">t1·V</div>
+            <div class="kv-cell kv-ellipsis">…</div>
+            <div class="kv-cell" style="background:color-mix(in srgb, var(--chart-1) 26%, var(--card))">t127·K</div>
+            <div class="kv-cell" style="background:color-mix(in srgb, var(--chart-2) 26%, var(--card))">t127·V</div>
+          </div>
+          <div class="inspector-muted">页内物理序 [N, H, 2D] · 按 (token, head) 交错打包 K|V · block_stride = 200 KiB</div>
         `;
       } else {
         right.innerHTML = `
